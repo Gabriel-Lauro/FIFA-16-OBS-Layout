@@ -2,8 +2,6 @@
 
 Layout interativo para OBS inspirado no estilo visual do FIFA 16. Exibe placar ao vivo e tabela de grupos em janelas de browser separadas, lendo o placar diretamente da memória do processo do jogo.
 
----
-
 ## Tecnologias
 
 ![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB?style=flat&logo=python&logoColor=white)
@@ -19,6 +17,16 @@ Layout interativo para OBS inspirado no estilo visual do FIFA 16. Exibe placar a
 - **pymem** — lê o placar e nomes dos times diretamente do processo `fifa16.exe`
 - **SQLite** — persiste torneios, grupos, jogos e classificação localmente
 - **HTML / CSS / JS** — páginas do overlay consumidas pelo OBS como Browser Source
+
+---
+
+## Demonstração
+
+Veja o layout em ação num clipe da live do [@wohnjesley](https://www.twitch.tv/wohnjesley):
+
+[![Assista ao clipe na Twitch](https://clips-media-assets2.twitch.tv/BrainyExpensiveWolfDBstyle-2q8OPyczSIKgNAO3-preview-480x272.jpg)](https://www.twitch.tv/wohnjesley/clip/BrainyExpensiveWolfDBstyle-2q8OPyczSIKgNAO3)
+
+> Clique na imagem para assistir ao clipe direto na Twitch.
 
 ---
 
@@ -38,7 +46,7 @@ pip install -r requirements.txt
 python main.py
 ```
 
-Na primeira execução, o assistente vai guiar a criação do torneio (nome, times, formato).  
+Na primeira execução, o assistente vai guiar a criação do torneio (nome, times, formato).
 A partir da segunda execução, você pode carregar um torneio já existente.
 
 Ao iniciar a primeira partida, o navegador abre automaticamente as duas páginas do overlay.

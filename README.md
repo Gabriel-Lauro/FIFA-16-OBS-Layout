@@ -26,8 +26,7 @@ Layout interativo para OBS inspirado no estilo visual do FIFA 16. Exibe placar a
 
 Veja o layout em ação num clipe da live do [@wohnjesley](https://www.twitch.tv/wohnjesley):
 
-[![Assista ao clipe na Twitch](https://clips-media-assets2.twitch.tv/BrainyExpensiveWolfDBstyle-2q8OPyczSIKgNAO3-preview-480x272.jpg)](https://www.twitch.tv/wohnjesley/clip/BrainyExpensiveWolfDBstyle-2q8OPyczSIKgNAO3)
-
+[![Assista ao clipe na Twitch](https://i.imgur.com/TxATZDO.png)](https://www.twitch.tv/wohnjesley/clip/BrainyExpensiveWolfDBstyle-2q8OPyczSIKgNAO3)
 
 ---
 

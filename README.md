@@ -2,6 +2,8 @@
 
 Layout interativo para OBS inspirado no estilo visual do FIFA 16. Exibe placar ao vivo e tabela de grupos em janelas de browser separadas, lendo o placar diretamente da memória do processo do jogo.
 
+---
+
 ## Tecnologias
 
 ![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB?style=flat&logo=python&logoColor=white)
@@ -26,7 +28,6 @@ Veja o layout em ação num clipe da live do [@wohnjesley](https://www.twitch.tv
 
 [![Assista ao clipe na Twitch](https://clips-media-assets2.twitch.tv/BrainyExpensiveWolfDBstyle-2q8OPyczSIKgNAO3-preview-480x272.jpg)](https://www.twitch.tv/wohnjesley/clip/BrainyExpensiveWolfDBstyle-2q8OPyczSIKgNAO3)
 
-> Clique na imagem para assistir ao clipe direto na Twitch.
 
 ---
 

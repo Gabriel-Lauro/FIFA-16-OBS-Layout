@@ -1,0 +1,46 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+  --bg: #070920;
+  --surface: #0f1336;
+  --fg: #f5f6ff;
+  --muted: #a9b1e0;
+  --line: #2a3170;
+  --ink: #c6ff3d;
+  --ink-fg: #070920;
+  --danger: #ff8a93;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-ink-fg: var(--ink-fg);
+  --color-danger: var(--danger);
+  --font-sans: var(--font-geist);
+  --font-title: var(--font-anybody);
+}
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-geist), system-ui, sans-serif;
+}
+
+/* as mesmas curvas de cor do painel de LED da cerimônia */
+.topo {
+  background:
+    radial-gradient(circle at 100% 135%, #c6ff3d 0 21%, transparent 21.2%),
+    radial-gradient(circle at 88% -60%, #5326c9 0 48%, transparent 48.2%),
+    radial-gradient(circle at 62% 185%, #8fd8ff 0 34%, transparent 34.2%),
+    linear-gradient(100deg, #2a1390, #1a2be0);
+}
+
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}

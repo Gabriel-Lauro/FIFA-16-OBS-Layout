@@ -1,0 +1,15 @@
+{
+  "name": "sorteio-fifa",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node teste.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  },
+  "dependencies": {
+    "three": "^0.188.0"
+  }
+}

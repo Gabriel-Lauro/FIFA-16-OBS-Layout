@@ -1,0 +1,3 @@
+/node_modules/
+# gerado por build.mjs
+/src/bandeiras.js

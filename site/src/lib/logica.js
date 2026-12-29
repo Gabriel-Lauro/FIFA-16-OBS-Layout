@@ -1,4 +1,4 @@
-// Cópia gerada por ../build.mjs. Edite src/logica.js na pasta de cima.
+// Cópia gerada por cerimonia/build.mjs. Edite cerimonia/src/logica.js.
 /* Regras do sorteio, sem nada de tela. O estado é só a lista de nomes + o histórico de bolinhas tiradas:
  desfazer é remover o último item, e recarregar a página continua de onde parou. */
 // [nome na tela, arquivo da bandeira, id do time no programa FIFA-16-OBS-Layout]

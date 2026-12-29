@@ -39,7 +39,7 @@
   --padding-x: 24px; /* ← era 40px */
 
   /* ── Bracket ── */
-  --col-w:   210px;  /* ← era 178px */
+  --col-w:   205px;  /* igual ao COL_W de grupos.js */
   --col-gap:  22px;
   --box-h:    58px;
   --box-gap:   7px;
@@ -76,6 +76,7 @@
 }
 
 body {
+  margin: 0 auto;
   width: 1300px;
   height: 1100px;
   overflow: hidden;
@@ -427,7 +428,8 @@ body::before {
 
 .bracket-wrap {
   position: relative;
-  margin-left: -64px;
+  left: 50%;
+  transform: translateX(-50%); /* mais largo que o body: centraliza mesmo assim */
 }
 
 .bracket-wrap > svg {
@@ -533,10 +535,9 @@ body::before {
   font-weight: 700;
   letter-spacing: 0px;   /* ← era 0.5px */
   color: var(--gold-light);
-  white-space: nowrap;
+  line-height: 1.1;
   flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: 0;
 }
 
 .time-box.vencedor .box-nome { color: var(--gold-bright); }

@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 
 import app.database as db
 from app.state import estado
-from app.models import Torneio, Grupo, Jogo, StatusJogo, Formato
+from app.models import Torneio, Grupo, Jogo, StatusJogo, StatusTorneio, Formato
 from app import engine, server
 from app.memory import MemoryReader
 from app.times import TEAM_IDS
@@ -18,7 +18,7 @@ from app.times import TEAM_IDS
 from app.ui.dialogo_inicio import DialogoInicio
 from app.ui.wizard import WizardNovoTorneio
 from app.ui.main_window import MainWindow
-from app.ui.admin_window import AdminWindow
+from app.ui.admin_window import AdminWindow, perguntar_penaltis
 from app.ui.configuracoes import DialogoConfiguracoes
 
 
@@ -27,17 +27,24 @@ _main_window: MainWindow | None = None
 _browser_aberto = False
 _torneio_id: int | None = None
 
-# mapa: id_time_registro -> Time (para reconstruir refs após salvar)
-_times_reg_map: dict[int, object] = {}
+# mapa: id do time no FIFA -> id de registro (tabela times)
+_times_reg_map: dict[int, int] = {}
 
 
 def main():
     global _main_window
 
-    db.inicializar_banco()
-    server.iniciar_servidor(estado)
-
     app = QApplication(sys.argv)
+
+    db.inicializar_banco()
+    try:
+        server.iniciar_servidor(estado)
+    except OSError:
+        QMessageBox.critical(
+            None, "FIFA Torneio",
+            f"A porta {server.PORT} já está em uso. Feche a outra janela do programa e abra de novo."
+        )
+        sys.exit(1)
 
     dialogo = DialogoInicio()
     if dialogo.exec() != QDialog.Accepted:
@@ -68,7 +75,7 @@ def _criar_novo_torneio(app):
     _times_reg_map = {}
     for time in wiz.times_selecionados:
         reg_id = db.salvar_time(tid, time)
-        _times_reg_map[reg_id] = time
+        _times_reg_map[time.id_time] = reg_id
 
     # salva grupos / jogos
     if wiz.formato == Formato.F16:
@@ -107,15 +114,13 @@ def _criar_novo_torneio(app):
 
 def _reg_id_for(time) -> int:
     """Retorna o id de registro (tabela times) para um Time."""
-    for reg_id, t in _times_reg_map.items():
-        if t.id_time == time.id_time:
-            return reg_id
-    raise ValueError(f"Time não encontrado no mapa: {time.id_time}")
+    return _times_reg_map[time.id_time]
 
 
 def _carregar_torneio(torneio_id: int, app):
     global _torneio_id, _times_reg_map
 
+    db.cancelar_jogos_abertos(torneio_id)
     torneio = db.carregar_torneio_completo(torneio_id)
     if not torneio:
         QMessageBox.critical(None, "Erro", "Não foi possível carregar o torneio.")
@@ -124,18 +129,8 @@ def _carregar_torneio(torneio_id: int, app):
     _torneio_id = torneio_id
     estado.set_torneio(torneio)
 
-    # reconstrói mapa
-    times_rows = db.buscar_times_torneio(torneio_id)
-    _times_reg_map = {
-        row["id"]: next(
-            (t for g in torneio.grupos for t in g.times if t.id_time == row["id_time"]),
-            None
-        ) or next(
-            (j.time1 for j in torneio.jogos_matamata if j.time1.id_time == row["id_time"]),
-            None
-        )
-        for row in times_rows
-    }
+    _times_reg_map = {row["id_time"]: row["id"] for row in db.buscar_times_torneio(torneio_id)}
+    _avancar_torneio(torneio)
 
     _abrir_main_window(app, torneio)
 
@@ -159,6 +154,8 @@ def _abrir_main_window(app, torneio: Torneio):
     menu_cfg.addAction(action_cfg)
 
     _main_window.show()
+    # o overlay já mostra o torneio antes da primeira partida
+    _atualizar_telas()
 
 
 def _iniciar_jogo(jogo: Jogo):
@@ -170,14 +167,17 @@ def _iniciar_jogo(jogo: Jogo):
         _abrir_admin(jogo)
         return
 
+    if jogo_atual:
+        QMessageBox.warning(_main_window, "Aviso", "Encerre ou interrompa o jogo em andamento antes de iniciar outro.")
+        return
+
     # marca em andamento no banco
     db.atualizar_jogo(jogo.id, 0, 0, StatusJogo.EM_ANDAMENTO, None)
     estado.iniciar_jogo(jogo)
 
     # broadcast imediato: browser já vê o jogo novo com 0x0
     # antes de qualquer leitura de memória chegar
-    server.broadcast_aovivo()
-    server.broadcast_grupos()
+    _atualizar_telas()
 
     # inicia reader de memória
     if _memory_reader:
@@ -197,12 +197,13 @@ def _iniciar_jogo(jogo: Jogo):
 def _abrir_admin(jogo: Jogo):
     admin = AdminWindow(jogo, estado, _main_window)
     resultado = admin.exec()
+    admin.deleteLater()
 
     if resultado == QDialog.Accepted:
-        _encerrar_jogo(jogo)
+        _encerrar_jogo(admin.vencedor_penaltis)
 
 
-def _encerrar_jogo(jogo: Jogo):
+def _encerrar_jogo(vencedor_penaltis: int | None = None):
     global _memory_reader
 
     if _memory_reader:
@@ -214,6 +215,7 @@ def _encerrar_jogo(jogo: Jogo):
         return
 
     g1, g2 = jogo_encerrado.gols1 or 0, jogo_encerrado.gols2 or 0
+    jogo_encerrado.vencedor_id = vencedor_penaltis
     vencedor_id = engine.definir_vencedor(jogo_encerrado)
     jogo_encerrado.vencedor_id = vencedor_id
 
@@ -221,44 +223,38 @@ def _encerrar_jogo(jogo: Jogo):
 
     torneio = estado.get_torneio()
 
-    # recalcula classificação se for jogo de grupo
-    if jogo_encerrado.fase == "grupos":
-        for grupo in torneio.grupos:
-            if grupo.id == jogo_encerrado.id_grupo:
-                engine.recalcular_classificacao(grupo)
-                for c in grupo.classificacao:
-                    reg_id = _reg_id_for(c.time)
-                    db.atualizar_classificacao(torneio.id, grupo.id, reg_id, c)
+    _salvar_classificacao(torneio, jogo_encerrado)
+    _avancar_torneio(torneio)
+    _atualizar_telas()
 
-        # verifica se fase de grupos terminou
-        todos_jogos_grupos = [j for g in torneio.grupos for j in g.jogos]
-        if all(j.status == StatusJogo.ENCERRADO for j in todos_jogos_grupos):
-            _gerar_matamata(torneio)
 
-    else:
-        # verifica se fase de mata-mata atual terminou e avança
-        novos = engine.avancar_mata_mata(torneio)
-        if novos:
-            for j in novos:
-                t1_reg = _reg_id_for(j.time1)
-                t2_reg = _reg_id_for(j.time2)
-                jid = db.salvar_jogo(torneio.id, j, t1_reg, t2_reg)
-                j.id = jid
-            torneio.jogos_matamata.extend(novos)
+def _salvar_classificacao(torneio: Torneio, jogo: Jogo):
+    if jogo.fase != "grupos":
+        return
+    for grupo in torneio.grupos:
+        if grupo.id == jogo.id_grupo:
+            for c in engine.recalcular_classificacao(grupo):
+                db.atualizar_classificacao(torneio.id, grupo.id, _reg_id_for(c.time), c)
 
+
+def _avancar_torneio(torneio: Torneio):
+    """Cria os jogos da próxima fase, se a atual acabou, e atualiza o status do torneio."""
+    novos = engine.gerar_proximos_jogos(torneio)
+    for j in novos:
+        j.id = db.salvar_jogo(torneio.id, j, _reg_id_for(j.time1), _reg_id_for(j.time2))
+    torneio.jogos_matamata.extend(novos)
+
+    status = StatusTorneio.ENCERRADO if engine.torneio_encerrado(torneio) else StatusTorneio.EM_ANDAMENTO
+    if status != torneio.status:
+        torneio.status = status
+        db.atualizar_status_torneio(torneio.id, status)
+
+
+def _atualizar_telas():
+    server.broadcast_aovivo()
     server.broadcast_grupos()
     if _main_window:
         _main_window.atualizar()
-
-
-def _gerar_matamata(torneio: Torneio):
-    jogos = engine.gerar_chaveamento_pos_grupos(torneio)
-    for j in jogos:
-        t1_reg = _reg_id_for(j.time1)
-        t2_reg = _reg_id_for(j.time2)
-        jid = db.salvar_jogo(torneio.id, j, t1_reg, t2_reg)
-        j.id = jid
-    torneio.jogos_matamata.extend(jogos)
 
 
 def _interromper_jogo():
@@ -274,9 +270,9 @@ def _interromper_jogo():
 
     db.cancelar_jogo(jogo_atual.id)
     estado.interromper_jogo()
-
-    if _main_window:
-        _main_window.atualizar()
+    # tira da tabela os pontos do placar parcial
+    _salvar_classificacao(estado.get_torneio(), jogo_atual)
+    _atualizar_telas()
 
 
 def _editar_jogo(jogo: Jogo):
@@ -312,27 +308,30 @@ def _editar_jogo(jogo: Jogo):
     if dlg.exec() != QDialog.Accepted:
         return
 
-    g1 = spin1.value()
-    g2 = spin2.value()
-    jogo.gols1 = g1
-    jogo.gols2 = g2
-    vencedor_id = engine.definir_vencedor(jogo)
-    jogo.vencedor_id = vencedor_id
+    g1, g2 = spin1.value(), spin2.value()
+    vencedor_penaltis = None
+    if jogo.fase != "grupos" and g1 == g2:
+        vencedor_penaltis = perguntar_penaltis(_main_window, jogo)
+        if vencedor_penaltis is None:
+            return
 
-    db.atualizar_jogo(jogo.id, g1, g2, StatusJogo.ENCERRADO, vencedor_id)
+    try:
+        _aplicar_edicao(jogo, g1, g2, vencedor_penaltis)
+    except ValueError as e:
+        QMessageBox.warning(_main_window, "Placar não alterado", str(e))
 
+
+def _aplicar_edicao(jogo: Jogo, g1: int, g2: int, vencedor_penaltis: int | None = None):
     torneio = estado.get_torneio()
-    if jogo.fase == "grupos":
-        for grupo in torneio.grupos:
-            if grupo.id == jogo.id_grupo:
-                engine.recalcular_classificacao(grupo)
-                for c in grupo.classificacao:
-                    reg_id = _reg_id_for(c.time)
-                    db.atualizar_classificacao(torneio.id, grupo.id, reg_id, c)
+    alterados = engine.editar_resultado(torneio, jogo, g1, g2, vencedor_penaltis)
 
-    server.broadcast_grupos()
-    if _main_window:
-        _main_window.atualizar()
+    db.atualizar_jogo(jogo.id, g1, g2, StatusJogo.ENCERRADO, jogo.vencedor_id)
+    for j in alterados:
+        db.atualizar_times_jogo(j.id, _reg_id_for(j.time1), _reg_id_for(j.time2))
+    _salvar_classificacao(torneio, jogo)
+    estado.recalcular_parcial()  # se há jogo ao vivo no mesmo grupo, ele volta à conta
+    _avancar_torneio(torneio)
+    _atualizar_telas()
 
 
 def _abrir_configuracoes():

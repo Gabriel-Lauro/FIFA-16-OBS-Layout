@@ -233,8 +233,11 @@ class WizardNovoTorneio(QDialog):
             if len(selecionados) != fmt:
                 QMessageBox.warning(self, "Aviso", f"Selecione exatamente {fmt} times.")
                 return
+            # mantém os nomes já digitados se a pessoa voltou para trocar um time
+            nomes = {t.id_time: inp.text().strip() for t, inp in self._jogador_inputs}
             self.times_selecionados = [
-                Time(id_time=item.data(Qt.UserRole), nome_time=item.text(), nome_jogador="")
+                Time(id_time=item.data(Qt.UserRole), nome_time=item.text(),
+                     nome_jogador=nomes.get(item.data(Qt.UserRole), ""))
                 for item in selecionados
             ]
             self._popular_passo3()

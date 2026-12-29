@@ -10,6 +10,9 @@ class EstadoTorneio:
         self._jogo_atual: Optional[Jogo] = None
         self._gols1: int = 0
         self._gols2: int = 0
+        self._ultimo_jogo: Optional[Jogo] = None      # continua no overlay depois de encerrado
+        self._ultima_leitura: Optional[tuple[int, int]] = None
+        self._corrigido: bool = False                 # o admin corrigiu o placar à mão
         self._fifa_conectado: bool = False
         self._leitura_ativa: bool = False
         self._callbacks_placar: list[Callable] = []
@@ -28,8 +31,12 @@ class EstadoTorneio:
     def iniciar_jogo(self, jogo: Jogo):
         with self._lock:
             self._jogo_atual = jogo
+            self._ultimo_jogo = None
+            self._ultima_leitura = None
+            self._corrigido = False
             self._gols1 = 0
             self._gols2 = 0
+            jogo.vencedor_id = None
             jogo.status = StatusJogo.EM_ANDAMENTO
             jogo.gols1 = 0
             jogo.gols2 = 0
@@ -43,6 +50,7 @@ class EstadoTorneio:
             self._leitura_ativa = False
             j = self._jogo_atual
             self._jogo_atual = None
+            self._ultimo_jogo = j
             return j
 
     def get_jogo_atual(self) -> Optional[Jogo]:
@@ -59,7 +67,7 @@ class EstadoTorneio:
             self._jogo_atual = None
 
     # ------------------------------------------------------------------ placar
-    def _recalcular_parcial(self):
+    def recalcular_parcial(self):
         """
         Recalcula a classificação do grupo do jogo em andamento
         incluindo o placar parcial atual. Chamado sem o lock.
@@ -81,9 +89,10 @@ class EstadoTorneio:
                 break
 
     def atualizar_placar(self, gols1: int, gols2: int):
-        """Atualiza diretamente (gols1 = time1 do jogo, gols2 = time2)."""
+        """Correção manual (gols1 = time1 do jogo, gols2 = time2)."""
         changed = False
         with self._lock:
+            self._corrigido = True
             if gols1 != self._gols1 or gols2 != self._gols2:
                 self._gols1 = gols1
                 self._gols2 = gols2
@@ -92,9 +101,9 @@ class EstadoTorneio:
                     self._jogo_atual.gols2 = gols2
                 changed = True
         if changed:
-            self._recalcular_parcial()
-            for cb in self._callbacks_placar:
-                cb(self._gols1, self._gols2)
+            self.recalcular_parcial()
+            for cb in list(self._callbacks_placar):
+                cb(gols1, gols2)
 
     def atualizar_placar_por_id(
         self,
@@ -121,6 +130,17 @@ class EstadoTorneio:
             else:
                 return
 
+            anterior = self._ultima_leitura
+            if self._corrigido:
+                # a correção manual vale até sair um gol novo no jogo: repetir a
+                # leitura antiga ou zerar o placar na volta ao menu não a desfaz
+                if anterior is None:
+                    self._ultima_leitura = (g1, g2)
+                    return
+                if (g1, g2) == anterior or g1 < anterior[0] or g2 < anterior[1]:
+                    return
+            self._ultima_leitura = (g1, g2)
+
             if g1 == self._gols1 and g2 == self._gols2:
                 return
 
@@ -129,8 +149,8 @@ class EstadoTorneio:
             j.gols1 = g1
             j.gols2 = g2
 
-        self._recalcular_parcial()
-        for cb in self._callbacks_placar:
+        self.recalcular_parcial()
+        for cb in list(self._callbacks_placar):
             cb(g1, g2)
 
     def get_placar(self) -> tuple[int, int]:
@@ -143,7 +163,7 @@ class EstadoTorneio:
             prev = self._fifa_conectado
             self._fifa_conectado = conectado
         if conectado != prev:
-            for cb in self._callbacks_conexao:
+            for cb in list(self._callbacks_conexao):
                 cb(conectado)
 
     def get_fifa_conectado(self) -> bool:
@@ -166,10 +186,15 @@ class EstadoTorneio:
     def on_conexao(self, cb: Callable):
         self._callbacks_conexao.append(cb)
 
+    def remover_callbacks(self, *cbs: Callable):
+        for lista in (self._callbacks_placar, self._callbacks_conexao):
+            lista[:] = [cb for cb in lista if cb not in cbs]
+
     # ------------------------------------------------------------------ snapshots SSE
     def snapshot_aovivo(self) -> dict:
         with self._lock:
-            j = self._jogo_atual
+            em_campo = self._jogo_atual
+            j = em_campo or self._ultimo_jogo
             if not j:
                 return {"jogo": None, "grupo": None}
 
@@ -179,7 +204,7 @@ class EstadoTorneio:
             if j.fase == "grupos" and self._torneio:
                 for g in self._torneio.grupos:
                     if g.id == j.id_grupo:
-                        grupo_snapshot = _serializar_grupo(g, j)
+                        grupo_snapshot = _serializar_grupo(g, em_campo)
                         break
 
             elif self._torneio:
@@ -191,6 +216,7 @@ class EstadoTorneio:
                         "s1": jm.gols1,
                         "s2": jm.gols2,
                         "status": jm.status.value,
+                        "vencedor": _lado_vencedor(jm),
                     }
                     for jm in self._torneio.jogos_matamata
                     if jm.fase == fase_atual
@@ -204,8 +230,8 @@ class EstadoTorneio:
                     "jogador1": j.time1.nome_jogador,
                     "time2": j.time2.nome_time,
                     "jogador2": j.time2.nome_jogador,
-                    "gols1": self._gols1,
-                    "gols2": self._gols2,
+                    "gols1": j.gols1,
+                    "gols2": j.gols2,
                     "status": j.status.value,
                     "fifa_conectado": self._fifa_conectado,
                 },
@@ -234,6 +260,7 @@ class EstadoTorneio:
                     "gols1": j.gols1,
                     "gols2": j.gols2,
                     "status": j.status.value,
+                    "vencedor": _lado_vencedor(j),
                 }
                 for j in t.jogos_matamata
             ]
@@ -246,6 +273,13 @@ class EstadoTorneio:
                     "matamata": matamata,
                 }
             }
+
+
+def _lado_vencedor(j: Jogo) -> Optional[int]:
+    """1 ou 2 quando o jogo acabou e tem vencedor (inclusive nos pênaltis)."""
+    if j.status != StatusJogo.ENCERRADO:
+        return None
+    return {j.time1.id_time: 1, j.time2.id_time: 2}.get(j.vencedor_id)
 
 
 def _serializar_grupo(g, j_atual=None) -> dict:
@@ -269,11 +303,7 @@ def _serializar_grupo(g, j_atual=None) -> dict:
                 "sg": c.saldo,
                 "em_jogo": c.time.id_time in ids_em_jogo,
             }
-            for c in sorted(
-                g.classificacao,
-                key=lambda x: (x.pontos, x.saldo, x.gols_pro),
-                reverse=True,
-            )
+            for c in g.classificacao
         ],
     }
 

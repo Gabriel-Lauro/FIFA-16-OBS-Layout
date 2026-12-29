@@ -49,6 +49,10 @@ python main.py
 Na primeira execução, o assistente vai guiar a criação do torneio (nome, times, formato).
 A partir da segunda execução, você pode carregar um torneio já existente.
 
+Para jogar os grupos sorteados no [site da Copa](copa/), baixe o arquivo no admin do site e use **Importar torneio do site…** na tela inicial. Os torneios que você já tem continuam salvos.
+
+Os jogos aparecem na ordem da Copa: primeira rodada do grupo A ao H, depois a segunda, a terceira e o mata-mata. Se um jogo de mata-mata terminar empatado, o programa pergunta quem passou nos pênaltis.
+
 Ao iniciar a primeira partida, o navegador abre automaticamente as duas páginas do overlay.
 
 ---
@@ -103,6 +107,8 @@ Os endereços de imagem das bandeiras e escudos dos times também ficam na pasta
 │   ├── state.py
 │   ├── times.py          # catálogo de times e IDs
 │   └── ui/               # janelas PySide6
+├── tests/                # python -m unittest discover tests
+├── copa/                 # site de inscrição e cerimônia de sorteio 3D
 └── static/
     ├── aovivo.html        # overlay do placar
     ├── grupos.html        # overlay da tabela

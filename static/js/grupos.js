@@ -10,7 +10,7 @@
 ────────────────────────────────────────────── */
 
 const BRACKET = Object.freeze({
-  COL_W:   178,
+  COL_W:   205,
   COL_GAP:  22,
   BOX_H:    58,
   BOX_GAP:   7,
@@ -61,6 +61,10 @@ const slugLogo = (nome) =>
   nome.toLowerCase()
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '');
+
+/** Escapa texto digitado por pessoas (nome de jogador, por exemplo) antes de virar HTML. */
+const esc = (texto) =>
+  String(texto).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /** @param {number} idx — índice da coluna (0-based) */
 const colX = (idx) => idx * (BRACKET.COL_W + BRACKET.COL_GAP);
@@ -196,7 +200,7 @@ function renderLinhaTime(c, posicao) {
   const sg           = c.sg > 0 ? `+${c.sg}` : c.sg;
   const classificado = posicao < 2 ? ' class="classificado"' : '';
   const jogador      = c.jogador
-    ? `<span class="td-jogador">(${c.jogador})</span>` : '';
+    ? `<span class="td-jogador">(${esc(c.jogador)})</span>` : '';
 
   return `
     <tr${classificado}>
@@ -220,16 +224,14 @@ function renderLinhaTime(c, posicao) {
 ══════════════════════════════════════════════════════════════ */
 
 /**
- * Extrai o vencedor de um jogo se já houver placar definido.
+ * Extrai o vencedor de um jogo encerrado (inclusive nos pênaltis).
  * @param {object} jogo
  * @returns {string|null}
  */
 function extrairVencedor(jogo) {
-  if (!jogo || jogo.gols1 === null || jogo.gols1 === undefined ||
-               jogo.gols2 === null || jogo.gols2 === undefined) return null;
-  if (jogo.gols1 > jogo.gols2) return jogo.time1;
-  if (jogo.gols2 > jogo.gols1) return jogo.time2;
-  return null; // empate — sem vencedor ainda
+  if (jogo?.vencedor === 1) return jogo.time1;
+  if (jogo?.vencedor === 2) return jogo.time2;
+  return null; // ainda não acabou
 }
 
 /**
@@ -357,8 +359,8 @@ function renderConfronto(jogo, colIdx, slotIdx, nSlots, buffer) {
 
   const temPlacar = jogo.gols1 !== null && jogo.gols1 !== undefined &&
                     jogo.gols2 !== null && jogo.gols2 !== undefined;
-  const v1 = temPlacar && jogo.gols1 > jogo.gols2;
-  const v2 = temPlacar && jogo.gols2 > jogo.gols1;
+  const v1 = jogo.vencedor === 1 || (temPlacar && jogo.gols1 > jogo.gols2);
+  const v2 = jogo.vencedor === 2 || (temPlacar && jogo.gols2 > jogo.gols1);
 
   // Eliminado = perdedor confirmado (jogo encerrado e há um vencedor claro)
   const encerrado = jogo.status === 'encerrado' || (!aoVivo && temPlacar && (v1 || v2));

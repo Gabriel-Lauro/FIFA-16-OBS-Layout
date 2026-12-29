@@ -4,7 +4,22 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, Signal, QObject
 from app.models import Jogo, StatusJogo
+from app.memory import pymem_instalado
 from app.state import EstadoTorneio
+
+
+def perguntar_penaltis(parent, jogo: Jogo) -> int | None:
+    """Pergunta quem passou nos pênaltis. Retorna o id_time, ou None se cancelar."""
+    caixa = QMessageBox(parent)
+    caixa.setWindowTitle("Pênaltis")
+    caixa.setText("O jogo terminou empatado. Quem passou nos pênaltis?")
+    botoes = {
+        caixa.addButton(t.nome_time, QMessageBox.AcceptRole): t.id_time
+        for t in (jogo.time1, jogo.time2)
+    }
+    caixa.addButton("Cancelar", QMessageBox.RejectRole)
+    caixa.exec()
+    return botoes.get(caixa.clickedButton())
 
 
 class Sinais(QObject):
@@ -17,6 +32,7 @@ class AdminWindow(QDialog):
         super().__init__(parent)
         self.jogo = jogo
         self.estado = estado
+        self.vencedor_penaltis: int | None = None
         self._sinais = Sinais()
         self._sinais.placar_atualizado.connect(self._on_placar)
         self._sinais.conexao_atualizada.connect(self._on_conexao)
@@ -27,10 +43,20 @@ class AdminWindow(QDialog):
         self._build()
 
         # registra callbacks (thread-safe → emit signal)
-        estado.on_placar(lambda g1, g2: self._sinais.placar_atualizado.emit(g1, g2))
-        estado.on_conexao(lambda c: self._sinais.conexao_atualizada.emit(c))
+        self._callbacks = (
+            lambda g1, g2: self._sinais.placar_atualizado.emit(g1, g2),
+            lambda c: self._sinais.conexao_atualizada.emit(c),
+        )
+        estado.on_placar(self._callbacks[0])
+        estado.on_conexao(self._callbacks[1])
 
+        # ao reabrir a janela, mostra o placar em que o jogo está
+        self._on_placar(*estado.get_placar())
         self._atualizar_conexao(estado.get_fifa_conectado())
+
+    def done(self, resultado: int):
+        self.estado.remover_callbacks(*self._callbacks)
+        super().done(resultado)
 
     def _build(self):
         layout = QVBoxLayout(self)
@@ -101,6 +127,12 @@ class AdminWindow(QDialog):
         if conectado:
             self.lbl_conexao.setText("FIFA 16: conectado")
             self.lbl_conexao.setStyleSheet("color: green;")
+        elif not pymem_instalado():
+            self.lbl_conexao.setText(
+                "Leitura automática desligada: falta o pymem.\n"
+                "Rode: python -m pip install -r requirements.txt"
+            )
+            self.lbl_conexao.setStyleSheet("color: red;")
         else:
             self.lbl_conexao.setText("Aguardando FIFA 16...")
             self.lbl_conexao.setStyleSheet("color: orange;")
@@ -114,13 +146,11 @@ class AdminWindow(QDialog):
         g1, g2 = self.estado.get_placar()
         
         if self.jogo.fase != "grupos" and g1 == g2:
-            QMessageBox.warning(
-                self, "Placar inválido",
-                "Jogos de mata-mata não podem terminar empatados.\n"
-                "Corrija o placar antes de encerrar."
-            )
+            self.vencedor_penaltis = perguntar_penaltis(self, self.jogo)
+            if self.vencedor_penaltis is not None:
+                self.accept()
             return
-        
+
         resp = QMessageBox.question(
             self, "Encerrar",
             f"Encerrar com placar {g1} × {g2}?",

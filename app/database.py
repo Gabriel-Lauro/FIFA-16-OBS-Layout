@@ -5,6 +5,7 @@ from app.models import (
     Torneio, Grupo, Time, Jogo, Classificacao,
     Formato, StatusTorneio, StatusJogo
 )
+from app.times import TEAM_IDS
 
 DB_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "torneio.db")
 
@@ -170,6 +171,7 @@ def buscar_grupos_torneio(id_torneio: int) -> list[dict]:
             SELECT t.* FROM times t
             JOIN grupo_times gt ON gt.id_time_registro = t.id
             WHERE gt.id_grupo=?
+            ORDER BY gt.rowid
         """, (row["id"],)).fetchall()
         g["times"] = [dict(t) for t in times_rows]
         grupos.append(g)
@@ -201,6 +203,25 @@ def atualizar_jogo(jogo_id: int, gols1: int, gols2: int, status: StatusJogo, ven
     conn.execute(
         "UPDATE jogos SET gols1=?, gols2=?, status=?, vencedor_id=? WHERE id=?",
         (gols1, gols2, status.value, vencedor_id, jogo_id)
+    )
+    conn.commit()
+    conn.close()
+
+
+def atualizar_times_jogo(jogo_id: int, id_time1_reg: int, id_time2_reg: int):
+    conn = _conectar()
+    conn.execute("UPDATE jogos SET id_time1=?, id_time2=? WHERE id=?", (id_time1_reg, id_time2_reg, jogo_id))
+    conn.commit()
+    conn.close()
+
+
+def cancelar_jogos_abertos(id_torneio: int):
+    """O app fechou no meio de um jogo: ele volta a pendente, senão fica preso em andamento."""
+    conn = _conectar()
+    conn.execute(
+        "UPDATE jogos SET status='pendente', gols1=NULL, gols2=NULL, vencedor_id=NULL "
+        "WHERE id_torneio=? AND status='em_andamento'",
+        (id_torneio,)
     )
     conn.commit()
     conn.close()
@@ -261,6 +282,64 @@ def buscar_classificacao_grupo(id_torneio: int, id_grupo: int) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+# ------------------------------------------------------------------ Importar
+def importar_torneios(caminho: str) -> list[int]:
+    """
+    Copia os torneios de outro arquivo (ex.: o do sorteio no site) para este banco,
+    sem apagar os que já existem. Retorna os ids novos.
+    """
+    try:
+        origem = sqlite3.connect(caminho)
+        origem.row_factory = sqlite3.Row
+        try:
+            dados = {
+                t: [dict(r) for r in origem.execute(f"SELECT rowid AS _ordem, * FROM {t} ORDER BY rowid")]
+                for t in ("torneios", "times", "grupos", "grupo_times", "jogos", "classificacao")
+            }
+        finally:
+            origem.close()
+    except sqlite3.Error as e:
+        raise ValueError("Esse arquivo não é um torneio válido.") from e
+    if not dados["torneios"]:
+        raise ValueError("Esse arquivo não tem nenhum torneio.")
+
+    conn = _conectar()
+
+    def inserir(tabela: str, linha: dict, **trocas) -> int:
+        linha = {k: v for k, v in {**linha, **trocas}.items() if k not in ("id", "_ordem")}
+        return conn.execute(
+            f"INSERT INTO {tabela} ({', '.join(linha)}) VALUES ({', '.join('?' * len(linha))})",
+            list(linha.values()),
+        ).lastrowid
+
+    try:
+        for t in dados["torneios"]:
+            Formato(t["formato"])
+            StatusTorneio(t["status"])
+        for j in dados["jogos"]:
+            StatusJogo(j["status"])
+        torneios = {t["id"]: inserir("torneios", t) for t in dados["torneios"]}
+        times = {t["id"]: inserir("times", t, id_torneio=torneios[t["id_torneio"]]) for t in dados["times"]}
+        grupos = {g["id"]: inserir("grupos", g, id_torneio=torneios[g["id_torneio"]]) for g in dados["grupos"]}
+        for gt in dados["grupo_times"]:
+            inserir("grupo_times", gt, id_grupo=grupos[gt["id_grupo"]],
+                    id_time_registro=times[gt["id_time_registro"]])
+        for j in dados["jogos"]:
+            inserir("jogos", j, id_torneio=torneios[j["id_torneio"]],
+                    id_grupo=grupos[j["id_grupo"]] if j["id_grupo"] else None,
+                    id_time1=times[j["id_time1"]], id_time2=times[j["id_time2"]])
+        for c in dados["classificacao"]:
+            inserir("classificacao", c, id_torneio=torneios[c["id_torneio"]],
+                    id_grupo=grupos[c["id_grupo"]], id_time_registro=times[c["id_time_registro"]])
+        conn.commit()
+    except (sqlite3.Error, KeyError, ValueError) as e:
+        conn.rollback()
+        raise ValueError("Esse arquivo de torneio está incompleto ou corrompido.") from e
+    finally:
+        conn.close()
+    return list(torneios.values())
+
+
 # ------------------------------------------------------------------ Carregar torneio completo
 def carregar_torneio_completo(id_torneio: int) -> Optional[Torneio]:
     conn = _conectar()
@@ -280,7 +359,9 @@ def carregar_torneio_completo(id_torneio: int) -> Optional[Torneio]:
     times_rows = buscar_times_torneio(id_torneio)
     times_map = {}
     for t in times_rows:
-        obj = Time(id_time=t["id_time"], nome_time=t["nome_time"], nome_jogador=t["nome_jogador"])
+        # o nome vem do catálogo, para torneios antigos ganharem a grafia corrigida
+        nome = TEAM_IDS.get(t["id_time"], t["nome_time"])
+        obj = Time(id_time=t["id_time"], nome_time=nome, nome_jogador=t["nome_jogador"])
         times_map[t["id"]] = obj
 
     grupos_rows = buscar_grupos_torneio(id_torneio)
@@ -323,8 +404,9 @@ def carregar_torneio_completo(id_torneio: int) -> Optional[Torneio]:
 
     # classificação — recalcula sempre a partir dos jogos em memória
     # (o banco pode estar desatualizado se o app fechou com jogo em andamento)
-    from app.engine import recalcular_classificacao
+    from app.engine import corrigir_rodadas, recalcular_classificacao
     for grupo in torneio.grupos:
+        corrigir_rodadas(grupo)
         recalcular_classificacao(grupo)
 
     return torneio

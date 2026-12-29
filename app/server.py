@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 import threading
 from socketserver import ThreadingMixIn
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -23,21 +24,24 @@ _last_aovivo: str = "{}"
 class ThreadingHTTPServer(ThreadingMixIn, HTTPServer):
     """Uma thread por conexão — SSE não bloqueia mais nada."""
     daemon_threads = True
+    # no Windows, o padrão (True) deixa duas cópias do programa dividirem a porta
+    allow_reuse_address = os.name != "nt"
+
+    def handle_error(self, request, client_address):
+        # navegador ou OBS fechou a conexão: normal, não polui o terminal
+        if not isinstance(sys.exc_info()[1], ConnectionError):
+            super().handle_error(request, client_address)
 
 
 def iniciar_servidor(estado):
+    """Lança OSError se a porta já estiver em uso."""
     global _estado, _last_grupos, _last_aovivo
     _estado = estado
     _last_grupos = json.dumps(estado.snapshot_grupos())
     _last_aovivo = json.dumps(estado.snapshot_aovivo())
     estado.on_placar(_on_placar_changed)
-    t = threading.Thread(target=_rodar, daemon=True)
-    t.start()
-
-
-def _rodar():
     server = ThreadingHTTPServer(("", PORT), Handler)
-    server.serve_forever()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
 
 
 def _on_placar_changed(*_):
@@ -89,8 +93,10 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
 
     def _serve_file(self, name: str):
-        full = os.path.join(STATIC_DIR, name)
-        if not os.path.exists(full):
+        raiz = os.path.realpath(STATIC_DIR)
+        full = os.path.realpath(os.path.join(raiz, name))
+        # só entrega arquivos de dentro de static/
+        if not full.startswith(raiz + os.sep) or not os.path.isfile(full):
             self.send_response(404)
             self.end_headers()
             return
@@ -99,6 +105,7 @@ class Handler(BaseHTTPRequestHandler):
             "html": "text/html; charset=utf-8",
             "css":  "text/css; charset=utf-8",
             "js":   "application/javascript; charset=utf-8",
+            "png":  "image/png",
         }
         with open(full, "rb") as f:
             data = f.read()

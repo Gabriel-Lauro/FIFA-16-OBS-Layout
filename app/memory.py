@@ -1,5 +1,6 @@
 import threading
 import json
+import importlib.util
 import os
 
 SETTINGS_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "settings.json")
@@ -19,7 +20,7 @@ def carregar_settings() -> dict:
     if os.path.exists(SETTINGS_PATH):
         try:
             with open(SETTINGS_PATH) as f:
-                return json.load(f)
+                return {**DEFAULT_SETTINGS, **json.load(f)}
         except Exception:
             pass
     return DEFAULT_SETTINGS.copy()
@@ -28,6 +29,10 @@ def carregar_settings() -> dict:
 def salvar_settings(dados: dict):
     with open(SETTINGS_PATH, "w") as f:
         json.dump(dados, f, indent=2)
+
+
+def pymem_instalado() -> bool:
+    return importlib.util.find_spec("pymem") is not None
 
 
 def placar_valido(g1: int, g2: int) -> bool:
@@ -47,6 +52,9 @@ class MemoryReader:
 
     def parar(self):
         self._parar.set()
+        # espera a thread sair, para ela não marcar "desconectado" por cima do leitor seguinte
+        if self._thread and self._thread is not threading.current_thread():
+            self._thread.join(timeout=2)
 
     def _loop(self):
         self._estado.set_leitura_ativa(True)

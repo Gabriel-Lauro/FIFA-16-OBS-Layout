@@ -48,15 +48,18 @@ function resolverChave(total) {
 
 function classeTime(match, isT1) {
   const hasScore = match.s1 !== null && match.s2 !== null;
-  const losing   = isT1 ? (hasScore && match.s2 > match.s1) : (hasScore && match.s1 > match.s2);
-  const winning  = isT1 ? (hasScore && match.s1 > match.s2) : (hasScore && match.s2 > match.s1);
+  // vencedor: 1 ou 2 quando o jogo acabou, inclusive nos pênaltis
+  const t1Vence  = match.vencedor === 1 || (hasScore && match.s1 > match.s2);
+  const t2Vence  = match.vencedor === 2 || (hasScore && match.s2 > match.s1);
+  const losing   = isT1 ? t2Vence : t1Vence;
+  const winning  = isT1 ? t1Vence : t2Vence;
 
   const classes = ['team'];
 
   if (match.status === 'encerrado' && losing)  classes.push('eliminado');
   if (match.status === 'encerrado' && winning) classes.push('winner');
-  if (match.status === 'em_jogo'   && losing)  classes.push('perdendo');
-  if (match.status === 'em_jogo'   && winning) classes.push('winner');
+  if (match.status === 'em_andamento' && losing)  classes.push('perdendo');
+  if (match.status === 'em_andamento' && winning) classes.push('winner');
 
   return classes;
 }

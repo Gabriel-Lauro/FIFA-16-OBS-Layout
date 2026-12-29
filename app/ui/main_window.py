@@ -5,12 +5,16 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, Signal, QObject
 from PySide6.QtGui import QColor, QBrush
+from app import engine
 from app.models import Torneio, Jogo, StatusJogo
 from app.state import EstadoTorneio
 
 # cores que funcionam tanto em tema claro quanto escuro (apenas o texto muda)
 COR_ANDAMENTO = QColor("#f0a500")   # amarelo/laranja
 COR_ENCERRADO = QColor("#4caf50")   # verde
+
+
+NOMES_FASES = {"oitavas": "Oitavas", "quartas": "Quartas", "semi": "Semifinal", "final": "Final"}
 
 
 class Sinais(QObject):
@@ -27,6 +31,8 @@ class MainWindow(QMainWindow):
         self.on_editar_jogo = on_editar_jogo
         self._sinais = Sinais()
         self._sinais.atualizar.connect(self._atualizar_tabela)
+        # placar ao vivo na tabela (o aviso vem de outra thread, por isso o sinal)
+        estado.on_placar(lambda *_: self._sinais.atualizar.emit())
 
         self.setWindowTitle(f"Torneio — {torneio.nome}")
         self.setMinimumSize(960, 600)
@@ -64,26 +70,15 @@ class MainWindow(QMainWindow):
 
         self._atualizar_tabela()
 
-    def _todos_jogos(self) -> list[Jogo]:
-        jogos = []
-        for g in self.torneio.grupos:
-            jogos.extend(g.jogos)
-        jogos.extend(self.torneio.jogos_matamata)
-        return sorted(jogos, key=lambda j: (
-            0 if j.fase == "grupos" else 1,
-            j.rodada,
-            j.id or 0
-        ))
-
     def _atualizar_tabela(self):
-        jogos = self._todos_jogos()
+        jogos = engine.jogos_em_ordem(self.torneio)
         self.tabela.setRowCount(len(jogos))
 
         jogo_em_andamento = self.estado.get_jogo_atual()
         self.btn_interromper.setEnabled(jogo_em_andamento is not None)
 
         for row, j in enumerate(jogos):
-            fase_label = j.fase.capitalize()
+            fase_label = NOMES_FASES.get(j.fase, j.fase)
             if j.fase == "grupos":
                 grupo_nome = next(
                     (g.nome for g in self.torneio.grupos if g.id == j.id_grupo), "?"
@@ -95,6 +90,9 @@ class MainWindow(QMainWindow):
 
             if j.gols1 is not None and j.gols2 is not None:
                 placar = f"{j.gols1} – {j.gols2}"
+                if j.gols1 == j.gols2 and j.vencedor_id is not None:
+                    passou = j.time1 if j.vencedor_id == j.time1.id_time else j.time2
+                    placar += f"\n({passou.nome_time} nos pênaltis)"
             else:
                 placar = "vs"
 
@@ -111,7 +109,7 @@ class MainWindow(QMainWindow):
 
             celulas = [
                 fase_label,
-                str(j.rodada),
+                str(j.rodada) if j.fase == "grupos" else "–",
                 f"{j.time1.nome_time}{jog1}",
                 placar,
                 f"{j.time2.nome_time}{jog2}",
@@ -126,7 +124,12 @@ class MainWindow(QMainWindow):
                     item.setForeground(QBrush(status_cor))
                 self.tabela.setItem(row, col, item)
 
-            # coluna de ação
+            # coluna de ação: esconde o botão antigo já, porque o Qt só o apaga
+            # depois, e com uma janela aberta ele ficaria por cima da tabela
+            antigo = self.tabela.cellWidget(row, 6)
+            if antigo:
+                antigo.hide()
+                self.tabela.removeCellWidget(row, 6)
             if j.status == StatusJogo.PENDENTE and jogo_em_andamento is None:
                 btn = QPushButton("Iniciar")
                 btn.clicked.connect(lambda _, jogo=j: self.on_iniciar_jogo(jogo))
@@ -139,8 +142,6 @@ class MainWindow(QMainWindow):
                 btn = QPushButton("Editar")
                 btn.clicked.connect(lambda _, jogo=j: self.on_editar_jogo(jogo))
                 self.tabela.setCellWidget(row, 6, btn)
-            else:
-                self.tabela.setCellWidget(row, 6, None)
 
         self.tabela.resizeRowsToContents()
 
